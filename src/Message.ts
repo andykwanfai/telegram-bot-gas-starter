@@ -45,6 +45,7 @@ export interface Message extends IMessage { };
 export class Message {
   protected main_text?: string;
   protected translate_text?: string;
+  protected footer_url?: string;
   protected footer_hashtag_line?: string;
   constructor(i: IMessage) {
     Object.assign(this, i);
@@ -368,8 +369,8 @@ export class Message {
     logger.debug(`[${funcName}]translate_text: ${this.translate_text} `);
 
     // set url
-    if (this.url) {
-      this.main_text += `\n${this.url}`;
+    if (!this.footer_url && this.url) {
+      this.footer_url = '\n' + this.url;
     }
 
     // set footer hashtags line
@@ -380,7 +381,7 @@ export class Message {
     }
     logger.debug(`[${funcName}]hashtags_line: ${this.footer_hashtag_line} `);
 
-    const all_text = this.main_text + (translate && this.translate_text ? this.translate_text : "") + this.footer_hashtag_line;
+    const all_text = this.main_text + (translate && this.translate_text ? this.translate_text : "") + this.footer_url + this.footer_hashtag_line;
     logger.debug(`[${funcName}]all_text: ${all_text} `);
     logger.debug(`[${funcName}]all_text: ${all_text.length} `);
 
