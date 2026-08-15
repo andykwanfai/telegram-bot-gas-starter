@@ -137,7 +137,8 @@ export class Message {
       throw error;
     }
 
-    const msg_id = Array.isArray(res.result) ? res.result[0]!.message_id : res.result!.message_id;
+    const result = Array.isArray(res.result) ? res.result[0] as TelegramResponseResult : res.result as TelegramResponseResult;
+    const msg_id = result.message_id;
 
     if (recipient.pin_all_message) {
       await tg.pinChatMessage(recipient, { message_id: msg_id });
@@ -168,7 +169,7 @@ export class Message {
     }
   }
 
-  private async sendAllTextToTelegram(i: {
+  protected async sendAllTextToTelegram(i: {
     tg: TelegramBot,
     recipient: ITelegramRecipient,
     all_text: string[],
@@ -344,7 +345,7 @@ export class Message {
     return this.hashtags;
   }
 
-  protected getOutboundText(translate: boolean, max_len: number) {
+  protected getOutboundText(translate: boolean, max_len: number, lineCount = 30) {
     const funcName = "getOutboundText";
     const logger = this.app.logger;
 
@@ -381,18 +382,20 @@ export class Message {
     }
     logger.debug(`[${funcName}]hashtags_line: ${this.footer_hashtag_line} `);
 
-    const all_text = this.main_text + (translate && this.translate_text ? this.translate_text : "") + this.footer_url + this.footer_hashtag_line;
+    const footerUrl = this.footer_url ?? "";
+    const footerHashtagLine = this.footer_hashtag_line ?? "";
+    const all_text = this.main_text + (translate && this.translate_text ? this.translate_text : "") + footerUrl + footerHashtagLine;
     logger.debug(`[${funcName}]all_text: ${all_text} `);
     logger.debug(`[${funcName}]all_text: ${all_text.length} `);
 
     // short text
-    if (Message.getLineCount(all_text) < 30 && all_text.length < max_len) {
+    if (Message.getLineCount(all_text) < lineCount && all_text.length < max_len) {
       return [all_text];
     }
 
     // long multi line text
     if (all_text.length < max_len) {
-      const return_text = [this.main_text + this.footer_hashtag_line];
+      const return_text = [this.main_text + footerHashtagLine];
       if (translate && this.translate_text) {
         return_text.push(this.translate_text);
       }
@@ -400,8 +403,8 @@ export class Message {
     }
 
     // long text > max length
-    const return_text = Message.splitLongString(this.main_text, max_len - this.footer_hashtag_line.length)!;
-    return_text[return_text.length - 1] += this.footer_hashtag_line; //append to last element
+    const return_text = Message.splitLongString(this.main_text, max_len - footerHashtagLine.length)!;
+    return_text[return_text.length - 1] += footerHashtagLine; //append to last element
     if (translate && this.translate_text) {
       return_text.push(...Message.splitLongString(this.translate_text, max_len)!);
     }
