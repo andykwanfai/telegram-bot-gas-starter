@@ -1,4 +1,4 @@
-import { HttpBlob, } from '../gas-telegram-bot-api/src/HttpClient';
+import { HttpBlob, HttpPostSizeExceedLimitError } from '../gas-telegram-bot-api/src/HttpClient';
 import { TelegramBot, TelegramFileTooLargeError, TelegramSendMediaByUrlError, TG_MAX_CAPTION_LEN, TG_MAX_MESSAGE_LEN } from "../gas-telegram-bot-api/src/TelegramBot";
 import { ITelegramRecipient, RecipientMap } from "./ITelegramRecipient";
 import { App } from "./App";
@@ -53,10 +53,30 @@ export class Message {
 
   public async sendToAllRecipients(recipient_map: RecipientMap) {
     const recipients = this.getAllRecipients(recipient_map);
-    for (const recipient of recipients) {
-      await this.sendToTelegram(recipient);
+    try {
+      for (const recipient of recipients) {
+        await this.sendToTelegram(recipient);
+      }
+    } catch (error) {
+      if (error instanceof HttpPostSizeExceedLimitError || error instanceof TelegramFileTooLargeError) {
+        await this.reportOversize(recipient_map);
+        return;
+      }
+      throw error;
     }
   };
+
+  protected async reportOversize(recipient_map: RecipientMap) {
+    const error_recipient = recipient_map.ERROR[0];
+    if (!error_recipient) {
+      return;
+    }
+    const outbound_text = this.getOutboundText(false, TG_MAX_CAPTION_LEN).join("");
+    await this.tg.sendMessage(error_recipient, {
+      text: `${outbound_text}\n\n${this.media!.map(m => m.media_url).join("\n")}`,
+      message_thread_id: error_recipient.topic?.OVERSIZE,
+    });
+  }
 
   protected getAllRecipients(recipient_map: RecipientMap) {
     const recipients: ITelegramRecipient[] = [
@@ -71,7 +91,10 @@ export class Message {
     if (!this.media) {
       return false;
     }
-    return this.app.default_fetch_blob ? this.app.default_fetch_blob : this.media.some(e => e.type === MessageMediaType.VIDEO && e.media_url.includes(".mov"));
+    if (this.app.default_fetch_blob) {
+      return this.app.default_fetch_blob;
+    }
+    return this.media.some(e => e.type === MessageMediaType.VIDEO && (e.media_url.includes(".mov") || e.is_video_silent));
   }
 
   private async sendToTelegram(recipient: ITelegramRecipient, fetch_blob = false): Promise<void> {
@@ -345,7 +368,7 @@ export class Message {
     return this.hashtags;
   }
 
-  protected getOutboundText(translate: boolean, max_len: number, lineCount = 30) {
+  protected getOutboundText(translate: boolean, max_len: number, lineCount = 30, source_lang = 'ja', target_lang = 'zh-HK') {
     const funcName = "getOutboundText";
     const logger = this.app.logger;
 
@@ -362,7 +385,7 @@ export class Message {
     // set translate text
     if (translate && !this.translate_text && this.text) {
       const text = Message.encodeHtmlEntities(this.text);
-      this.translate_text = LanguageApp.translate(text, 'ja', 'zh-TW');
+      this.translate_text = LanguageApp.translate(text, source_lang, target_lang);
       this.translate_text = this.replacePlaceholderName(this.translate_text);
       this.translate_text = Message.decodeHtmlEntities(this.translate_text);
       this.translate_text = "\n____________________\n\n" + this.translate_text + "\n";
@@ -395,7 +418,7 @@ export class Message {
 
     // long multi line text
     if (all_text.length < max_len) {
-      const return_text = [this.main_text + footerHashtagLine];
+      const return_text = [this.main_text + footerUrl + footerHashtagLine];
       if (translate && this.translate_text) {
         return_text.push(this.translate_text);
       }
