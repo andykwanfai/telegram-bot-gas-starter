@@ -2,7 +2,7 @@ import { HttpBlob, HttpPostSizeExceedLimitError } from '../gas-telegram-bot-api/
 import { TelegramBot, TelegramFileTooLargeError, TelegramSendMediaByUrlError, TG_MAX_CAPTION_LEN, TG_MAX_MESSAGE_LEN } from "../gas-telegram-bot-api/src/TelegramBot";
 import { ITelegramRecipient, RecipientMap } from "./ITelegramRecipient";
 import { App } from "./App";
-import { TelegramBotInputMedia, TelegramBotSendMediaGroupInput, TelegramResponse, TelegramResponseResult } from "../gas-telegram-bot-api/src/interface/ITelegramBot";
+import { TelegramBotInputMedia, TelegramBotSendMediaGroupInput, TelegramBotSendMessageInput, TelegramResponse, TelegramResponseResult } from "../gas-telegram-bot-api/src/interface/ITelegramBot";
 import { MB } from "./constants";
 import { VideoInfo } from "./VideoInfo";
 import { Utils } from '../gas-telegram-bot-api/src/Utils';
@@ -51,11 +51,11 @@ export class Message {
     Object.assign(this, i);
   }
 
-  public async sendToAllRecipients(recipient_map: RecipientMap) {
+  public async sendToAllRecipients(recipient_map: RecipientMap, options = {} as TelegramBotSendMessageInput | TelegramBotSendMediaGroupInput) {
     const recipients = this.getAllRecipients(recipient_map);
     try {
       for (const recipient of recipients) {
-        await this.sendToTelegram(recipient);
+        await this.sendToTelegram(recipient, false, options);
       }
     } catch (error) {
       if (error instanceof HttpPostSizeExceedLimitError || error instanceof TelegramFileTooLargeError) {
@@ -73,7 +73,7 @@ export class Message {
     }
     const outbound_text = this.getOutboundText(false, TG_MAX_CAPTION_LEN).join("");
     await this.tg.sendMessage(error_recipient, {
-      text: `${outbound_text}\n\n${this.media!.map(m => m.media_url).join("\n")}`,
+      text: `${this.media!.map(m => m.media_url).join("\n")}\n\n\n${outbound_text}`,
       message_thread_id: error_recipient.topic?.OVERSIZE,
     });
   }
@@ -97,7 +97,9 @@ export class Message {
     return this.media.some(e => e.type === MessageMediaType.VIDEO && (e.media_url.includes(".mov") || e.is_video_silent));
   }
 
-  private async sendToTelegram(recipient: ITelegramRecipient, fetch_blob = false): Promise<void> {
+  private async sendToTelegram(recipient: ITelegramRecipient,
+    fetch_blob = false,
+    options = {} as TelegramBotSendMessageInput | TelegramBotSendMediaGroupInput): Promise<void> {
     const funcName = 'sendToTelegram';
     const logger = this.app.logger;
     const tg = this.tg;
@@ -111,7 +113,7 @@ export class Message {
     // text only
     if (!has_media) {
       if (recipient.pin_all_message) {
-        const res = await tg.sendMessage(recipient, { text: main_text });
+        const res = await tg.sendMessage(recipient, { ...options, text: main_text });
         const message_id = (<TelegramResponseResult>res.result).message_id;
         await tg.pinChatMessage(recipient, { message_id: message_id });
         return await this.sendAllTextToTelegram({
@@ -197,15 +199,17 @@ export class Message {
     recipient: ITelegramRecipient,
     all_text: string[],
     msg_id?: number,
+    input?: TelegramBotSendMessageInput,
   }) {
     const funcName = "sendAllTextToTelegram";
     const logger = this.app.logger;
-    const { tg, recipient, all_text, } = i;
+    const { tg, recipient, all_text, input } = i;
     let msg_id = i.msg_id;
 
     for (const text of all_text) {
       logger.debug(`${funcName} text: ${text} `);
       const res: TelegramResponse = await tg.sendMessage(recipient, {
+        ...input,
         text: text,
         reply_to_message_id: msg_id,
       });
@@ -244,9 +248,10 @@ export class Message {
     outbound_text?: string,
     msg_id?: number,
     media: MessageMedia[],
+    options?: TelegramBotSendMediaGroupInput,
   }) {
     const funcName = 'sendMediaGroup';
-    const { recipient, outbound_text, media, msg_id } = i;
+    const { recipient, outbound_text, media, msg_id, options = {} as TelegramBotSendMediaGroupInput } = i;
 
     const blob: any = {};
     const send_media: TelegramBotInputMedia[] = media.map((e, idx) => {
@@ -279,7 +284,7 @@ export class Message {
       };
     });
 
-    const input: TelegramBotSendMediaGroupInput = { media: send_media, ...blob, reply_to_message_id: msg_id };
+    const input: TelegramBotSendMediaGroupInput = { ...options, media: send_media, ...blob, reply_to_message_id: msg_id };
 
     input.media[0]!.caption = outbound_text;
     return await this.tg.sendMediaGroup(recipient, input);
@@ -426,8 +431,9 @@ export class Message {
     }
 
     // long text > max length
-    const return_text = Message.splitLongString(this.main_text, max_len - footerHashtagLine.length)!;
-    return_text[return_text.length - 1] += footerHashtagLine; //append to last element
+    const footer = footerUrl + footerHashtagLine;
+    const return_text = Message.splitLongString(this.main_text, max_len - footer.length)!;
+    return_text[return_text.length - 1] += footer;
     if (translate && this.translate_text) {
       return_text.push(...Message.splitLongString(this.translate_text, max_len)!);
     }
