@@ -15,8 +15,8 @@ export class VideoInfo {
     mp4boxfile.appendBuffer(arrayBuffer);
     const info = mp4boxfile.getInfo()?.videoTracks[0];
     return {
-      width: info?.width,
-      height: info?.height,
+      width: info?.track_width, // width and height not work must use track
+      height: info?.track_height,
       duration: info?.movie_duration / info?.movie_timescale
     };
   }
